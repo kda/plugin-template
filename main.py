@@ -10,6 +10,7 @@ import os
 
 # Import actions
 from .actions.SimpleAction.SimpleAction import SimpleAction
+from .actions.Mpd.Mpd import MpdCore
 from .actions.Mpd.Mpd import MpdAlbum
 from .actions.Mpd.Mpd import MpdArtist
 from .actions.Mpd.Mpd import MpdArtistAlbum
@@ -17,10 +18,21 @@ from .actions.Mpd.Mpd import MpdCover
 from .actions.Mpd.Mpd import MpdProgress
 from .actions.Mpd.Mpd import MpdSong
 from .actions.Mpd.Mpd import MpdPlayPause
+from .backend.mpd_backend import MpdBackend
 
 class MpdPlugin(PluginBase):
     def __init__(self):
         super().__init__()
+
+        settings = self.get_settings() or {}
+        mpd_host = settings.get('mpd_host', 'localhost')
+        try:
+            mpd_port = int(settings.get('mpd_port', 6600))
+        except (TypeError, ValueError):
+            mpd_port = 6600
+
+        self.mpd_backend = MpdBackend(mpd_host, mpd_port)
+        self.mpd_backend.start()
 
         # Register actions
         self.mpd_progress_holder = ActionHolder(
@@ -71,13 +83,13 @@ class MpdPlugin(PluginBase):
         )
         self.add_action_holder(self.mpd_cover_holder)
 
-        self.mpd_cover_holder = ActionHolder(
+        self.mpd_play_pause_holder = ActionHolder(
             plugin_base = self,
             action_base = MpdPlayPause,
             action_id = "net_birdbrain_mpd::MpdPlayPause",
             action_name = "Play / Pause Playback",
         )
-        self.add_action_holder(self.mpd_cover_holder)
+        self.add_action_holder(self.mpd_play_pause_holder)
 
         # Register plugin
         self.register(
@@ -126,8 +138,12 @@ class MpdPlugin(PluginBase):
         self.notify_actions_of_setting_changes(settings)
 
     def _on_mpd_port_change(self, entry_row, pspec):
+        try:
+            port = int(entry_row.get_text())
+        except ValueError:
+            return
         settings = self.get_settings()
-        settings['mpd_port'] = int(entry_row.get_text())
+        settings['mpd_port'] = port
         self.set_settings(settings)
         self.notify_actions_of_setting_changes(settings)
 
@@ -138,10 +154,14 @@ class MpdPlugin(PluginBase):
         self.notify_actions_of_setting_changes(settings)
 
     def notify_actions_of_setting_changes(self, new_settings):
-        MpdAlbum.global_settings_changed(new_settings)
-        MpdArtist.global_settings_changed(new_settings)
-        MpdArtistAlbum.global_settings_changed(new_settings)
-        MpdCover.global_settings_changed(new_settings)
-        MpdProgress.global_settings_changed(new_settings)
-        MpdSong.global_settings_changed(new_settings)
-        MpdPlayPause.global_settings_changed(new_settings)
+        mpd_host = new_settings.get('mpd_host', 'localhost')
+        try:
+            mpd_port = int(new_settings.get('mpd_port', 6600))
+        except (TypeError, ValueError):
+            mpd_port = 6600
+        self.mpd_backend.reconfigure(mpd_host, mpd_port)
+        MpdCore.global_settings_changed(new_settings)
+
+    def on_uninstall(self) -> None:
+        self.mpd_backend.stop()
+        super().on_uninstall()
